@@ -115,6 +115,13 @@ select.month{font-weight:500}
   font-size:13px; color:var(--muted);
 }
 .filters button[aria-pressed="true"]{background:var(--surface); color:var(--ink); font-weight:500; box-shadow:0 1px 2px rgba(0,0,0,.08)}
+
+.books{display:flex; gap:4px; background:var(--surface-2); padding:4px; border-radius:9px}
+.books button{
+  border:0; background:transparent; border-radius:7px; padding:8px 14px; cursor:pointer;
+  font-size:13px; color:var(--muted);
+}
+.books button[aria-pressed="true"]{background:var(--surface); color:var(--ink); font-weight:500; box-shadow:0 1px 2px rgba(0,0,0,.08)}
 input.search{
   background:var(--surface-2); border:1px solid transparent; border-radius:7px; padding:6px 10px;
   width:170px;
@@ -414,6 +421,10 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
 
   <div class="workbench">
     <div class="ledger-col">
+    <div class="books" id="books" role="group" aria-label="Задачник">
+      <button type="button" data-book="main" aria-pressed="true">Основной задачник</button>
+      <button type="button" data-book="commercial" aria-pressed="false">Задачник коммерческого отдела</button>
+    </div>
     <div class="panel" id="ledger-panel">
       <div class="panel-head">
         <h2>Задачи</h2>
@@ -615,7 +626,7 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
 
   /* Настройки экрана. На текст сообщения не влияют: там разделы всегда
      идут в порядке отчёта. Хранятся у пользователя в браузере. */
-  var prefs = { order: "todo", hideEmpty: false, folded: {}, messenger: "max" };
+  var prefs = { order: "todo", hideEmpty: false, folded: {}, messenger: "max", book: "main" };
   try {
     var raw = localStorage.getItem("tg-report:prefs");
     if (raw) {
@@ -624,12 +635,19 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
       prefs.hideEmpty = !!saved.hideEmpty;
       prefs.folded = saved.folded || {};
       prefs.messenger = saved.messenger === "tg" ? "tg" : "max";
+      prefs.book = saved.book === "commercial" ? "commercial" : "main";
     }
   } catch (e) {}
 
   function savePrefs() {
     try { localStorage.setItem("tg-report:prefs", JSON.stringify(prefs)); } catch (e) {}
   }
+
+  /* Два задачника в одном репозитории с данными: «Основной» живёт в data/,
+     «Коммерческий» — в data/commercial/. Отдельный репозиторий не нужен. */
+  var book = prefs.book;
+
+  function bookDir() { return book === "main" ? "data" : "data/" + book; }
 
   /* MAX: 4000 символов на сообщение, markdown вручную не размечается —
      поэтому в тексте нет **звёздочек**. Telegram: 4096 и звёздочки. */
@@ -872,7 +890,9 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     n.style.borderLeftColor = bad ? "var(--danger)" : "var(--wip)";
   }
 
-  function localKey() { return "tg-report:" + state.docId; }
+  function localKey() {
+    return book === "main" ? "tg-report:" + state.docId : "tg-report:" + book + ":" + state.docId;
+  }
 
   function fmtStamp(d) {
     if (!d || isNaN(d.getTime())) return "";
@@ -985,8 +1005,25 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
 
   function refreshMonths(selectId) {
     if (!db) {
-      months = months.length ? months : [{ id: state.docId, month: state.month }];
-      fillMonthSelect(selectId || state.docId);
+      var prefix = book === "main" ? "tg-report:" : "tg-report:" + book + ":";
+      var list = [];
+      try {
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (!k || k.indexOf(prefix) !== 0) continue;
+          var rest = k.slice(prefix.length);
+          if (!/^\d{4}-\d{2}$/.test(rest)) continue;
+          var m = rest;
+          try { m = JSON.parse(localStorage.getItem(prefix + rest)).month || rest; } catch (e) {}
+          list.push({ id: rest, month: m });
+        }
+      } catch (e) {}
+      list.sort(function (a, b) { return a.id < b.id ? 1 : -1; });
+      months = list.length ? list : [{
+        id: state.docId || fallbackMonthId(),
+        month: state.month || (MONTHS[new Date().getMonth()] + " " + new Date().getFullYear())
+      }];
+      fillMonthSelect(selectId || months[0].id);
       return Promise.resolve();
     }
     return db.collection("reports").get().then(function (q) {
@@ -1007,6 +1044,38 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     });
     if (selectId) sel.value = selectId;
     $("del-month").disabled = months.length < 2;
+  }
+
+  function syncBooks() {
+    document.querySelectorAll("#books button").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-book") === book));
+    });
+  }
+
+  /* Переключение задачника: сначала дописываем черновик текущей книги,
+     потом читаем месяцы новой. У каждой книги свой набор месяцев. */
+  function switchBook(id) {
+    if (id === book) return;
+    var go = function (ok) {
+      if (!ok) { syncBooks(); return; }
+      book = id;
+      prefs.book = id;
+      savePrefs();
+      syncBooks();
+      months = [];
+      refreshMonths().then(function () {
+        var pick = months.length ? months[0].id : fallbackMonthId();
+        if (!months.length) {
+          months = [{ id: pick, month: MONTHS[new Date().getMonth()] + " " + new Date().getFullYear() }];
+        }
+        fillMonthSelect(pick);
+        loadMonth(pick);
+      }, function (e) {
+        markSaved("Не удалось прочитать месяцы: " + (e && e.message ? e.message : "ошибка"), true);
+      });
+    };
+    if (dirty) persist().then(go);
+    else go(true);
   }
 
   /* ------------------------------------------------ отрисовка */
@@ -1775,6 +1844,11 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     renderParts();
   });
 
+  document.querySelectorAll("#books button").forEach(function (b) {
+    b.addEventListener("click", function () { switchBook(b.getAttribute("data-book")); });
+  });
+  syncBooks();
+
   $("del-month").addEventListener("click", deleteMonthDialog);
   $("copy-src").addEventListener("click", function () {
     copy(asSource(state.month || "Отчёт", state.tasks), null, null);
@@ -1907,7 +1981,7 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
 
   function ghDoc(id) {
     var short = String(id).replace(/^reports\//, "");
-    var file = GH_DIR + "/" + short + ".json";
+    var file = bookDir() + "/" + short + ".json";
     var subs = [], timer = null, lastSha = null, lastSnap = null, busy = false;
 
     function emit(snap) {
@@ -2031,12 +2105,14 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     }
     return {
       get: function () {
-        return ghRequest("contents/" + GH_DIR).then(function (res) {
+        var dir = bookDir();
+        return ghRequest("contents/" + dir).then(function (res) {
           var docs = docsFrom(toItems(res));
           if (docs.length) return { docs: docs };
-          return ghRequest("contents/" + GH_DIR + "/").then(function (res2) {
+          return ghRequest("contents/" + dir + "/").then(function (res2) {
             docs = docsFrom(toItems(res2));
             if (docs.length) return { docs: docs };
+            if (book !== "main") return { docs: [] };
             return ghRequest("contents").then(function (root) {
               ghDiag("data не найдена.\ndata: " + JSON.stringify(res).slice(0, 220) +
                 "\ndata/: " + JSON.stringify(res2).slice(0, 220) +
@@ -2096,23 +2172,11 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     if (!db) {
       markSaved("Хранилище недоступно — правки сохраняются только в этом браузере. " +
                 "Скопируйте резервную копию <b>tasks.txt</b>, если работаете с другого устройства.", true);
-      var ids = [];
-      try {
-        for (var i = 0; i < localStorage.length; i++) {
-          var k = localStorage.key(i);
-          if (k && k.indexOf("tg-report:") === 0) ids.push(k.slice(10));
-        }
-      } catch (e) {}
-      ids.sort().reverse();
-      var pick = ids[0] || fallbackMonthId();
-      months = ids.map(function (id) {
-        var m = id;
-        try { m = JSON.parse(localStorage.getItem("tg-report:" + id)).month || id; } catch (e) {}
-        return { id: id, month: m };
+      refreshMonths().then(function () {
+        var pick = months.length ? months[0].id : fallbackMonthId();
+        fillMonthSelect(pick);
+        loadMonth(pick);
       });
-      if (!months.length) months = [{ id: pick, month: MONTHS[new Date().getMonth()] + " " + new Date().getFullYear() }];
-      fillMonthSelect(pick);
-      loadMonth(pick);
       return;
     }
     refreshMonths().then(function () {
