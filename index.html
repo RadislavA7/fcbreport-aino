@@ -1982,7 +1982,7 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
   function ghDoc(id) {
     var short = String(id).replace(/^reports\//, "");
     var file = bookDir() + "/" + short + ".json";
-    var subs = [], timer = null, lastSha = null, lastSnap = null, busy = false;
+    var subs = [], timer = null, lastSha = null, lastSnap = null, busy = false, emitted = false;
 
     function emit(snap) {
       subs.slice().forEach(function (cb) { try { cb(snap); } catch (e) {} });
@@ -2004,9 +2004,12 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
       ghRequest("contents/" + file).then(function (meta) {
         busy = false;
         var sha = meta && (meta.sha || meta.id || meta.blob_id) ? (meta.sha || meta.id || meta.blob_id) : null;
-        if (sha === lastSha) return;
+        /* Первый ответ отдаём всегда, даже когда файла ещё нет:
+           иначе пустая книга оставляла бы на экране задачи соседней. */
+        if (emitted && sha === lastSha) return;
         lastSha = sha;
         lastSnap = snapOf(meta);
+        emitted = true;
         emit(lastSnap);
       }).catch(function () { busy = false; });
     }
