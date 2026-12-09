@@ -976,7 +976,7 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     if (!db) {
       var raw = null;
       try { raw = localStorage.getItem(localKey()); } catch (e) {}
-      var d = raw ? JSON.parse(raw) : { month: id, tasks: [] };
+      var d = raw ? JSON.parse(raw) : { month: ghMonthName(id), tasks: [] };
       state.month = d.month; state.tasks = thaw(d.tasks);
       lastSavedAt = d.updated ? new Date(d.updated) : null;
       renderAll();
@@ -985,15 +985,15 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     }
     unsub = db.doc("reports/" + id).onSnapshot(function (snap) {
       if (snap.metadata.hasPendingWrites) return;
-      var d = snap.exists ? snap.data() : { month: id, tasks: [] };
-      var incoming = JSON.stringify({ month: d.month || id, tasks: d.tasks || [] });
+      var d = snap.exists ? snap.data() : { month: ghMonthName(id), tasks: [] };
+      var incoming = JSON.stringify({ month: d.month || ghMonthName(id), tasks: d.tasks || [] });
       if (incoming === lastWritten) return;
       /* Пока есть несохранённые правки, чужую версию не подсовываем:
          иначе текст на экране подменяется посреди набора. */
       if (dirty) return;
       if (document.activeElement && document.activeElement.classList.contains("txt")) return;
       lastWritten = incoming;
-      state.month = d.month || id;
+      state.month = d.month || ghMonthName(id);
       state.tasks = thaw(d.tasks);
       lastSavedAt = d.updated ? new Date(d.updated) : null;
       renderAll();
@@ -1991,7 +1991,7 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
     function snapOf(meta) {
       var body = ghFileDoc(meta) || {};
       var data = {
-        month: body.month || short,
+        month: body.month || ghMonthName(short),
         tasks: Array.isArray(body.tasks) ? body.tasks : [],
         updated: body.updated || null
       };
@@ -2054,7 +2054,7 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
             body: { message: "Реестр " + short + ": месяц удалён", sha: sha }
           }).then(function () {
             lastSha = null;
-            lastSnap = { exists: false, metadata: { hasPendingWrites: false }, data: function () { return { month: short, tasks: [] }; } };
+            lastSnap = { exists: false, metadata: { hasPendingWrites: false }, data: function () { return { month: ghMonthName(short), tasks: [] }; } };
             return {};
           });
         });
@@ -2152,7 +2152,7 @@ textarea.dlg-input{resize:vertical; min-height:52px; line-height:1.45}
           try { raw = localStorage.getItem("tg-report:" + id); } catch (e) {}
           if (!raw) return;
           try { d = JSON.parse(raw); } catch (e) { return; }
-          return api.doc("reports/" + id).set({ month: d.month || id, tasks: d.tasks || [] });
+          return api.doc("reports/" + id).set({ month: d.month || ghMonthName(id), tasks: d.tasks || [] });
         });
       }, Promise.resolve());
     }).catch(function () {});
